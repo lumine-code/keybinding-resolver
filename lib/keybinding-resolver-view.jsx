@@ -11,28 +11,17 @@ module.exports = class KeyBindingResolverView {
     this.unusedKeyBindings = [];
     this.unmatchedKeyBindings = [];
     this.partiallyMatchedBindings = [];
-    this.attached = false;
     this.disposables = new CompositeDisposable();
-    this.keybindingDisposables = new CompositeDisposable();
+    this.keybindingDisposables = null;
 
+    const dock = lumine.workspace.getBottomDock();
+    const updateCapture = () => {
+      if (dock.isContentVisible() && dock.getActivePaneItem() === this) this.attach();
+      else this.detach();
+    };
     this.disposables.add(
-      lumine.workspace.getBottomDock().observeActivePaneItem((item) => {
-        if (item === this) {
-          this.attach();
-        } else {
-          this.detach();
-        }
-      }),
-    );
-
-    this.disposables.add(
-      lumine.workspace.getBottomDock().observeVisible((visible) => {
-        if (visible) {
-          if (lumine.workspace.getBottomDock().getActivePaneItem() === this) this.attach();
-        } else {
-          this.detach();
-        }
-      }),
+      dock.observeActivePaneItem(updateCapture),
+      dock.onDidChangeContentVisibility(updateCapture),
     );
 
     etch.initialize(this);
@@ -59,22 +48,30 @@ module.exports = class KeyBindingResolverView {
     return "lumine://keybinding-resolver";
   }
 
+  getSingletonKey() {
+    return this.getURI();
+  }
+
   serialize() {
     return {
       deserializer: "keybinding-resolver/KeyBindingResolverView",
     };
   }
 
+  isDestroyed() {
+    return this.disposables.disposed;
+  }
+
   destroy() {
+    if (this.isDestroyed()) return;
     this.disposables.dispose();
     this.detach();
     return etch.destroy(this);
   }
 
   attach() {
-    if (this.attached) return;
+    if (this.keybindingDisposables || this.isDestroyed()) return;
 
-    this.attached = true;
     this.keybindingDisposables = new CompositeDisposable();
     this.keybindingDisposables.add(
       lumine.keymaps.onDidMatchBinding(
@@ -127,10 +124,7 @@ module.exports = class KeyBindingResolverView {
   }
 
   detach() {
-    if (!this.attached) return;
-
-    this.attached = false;
-    this.keybindingDisposables.dispose();
+    this.keybindingDisposables?.dispose();
     this.keybindingDisposables = null;
   }
 

@@ -53,6 +53,52 @@ describe("KeyBindingResolverView", () => {
   });
 
   describe("when the keybinding-resolver:toggle event is triggered", () => {
+    it("reuses and retires the indexed resolver without enumerating unrelated tabs", async () => {
+      const workspace = lumine.workspace;
+      const main = lumine.packages.getActivePackage("keybinding-resolver").mainModule;
+      const item = main.toggle();
+      const scan = spyOn(workspace, "getPaneItems").and.callThrough();
+      const paneLookup = spyOn(workspace, "paneForURI").and.callThrough();
+      const create = spyOn(main, "createView").and.callThrough();
+      main.toggle();
+      expect(main.toggle()).toBe(item);
+      await main.destroyViews();
+      expect(item.isDestroyed()).toBeTrue();
+      expect(create).not.toHaveBeenCalled();
+      expect(scan).not.toHaveBeenCalled();
+      expect(paneLookup).not.toHaveBeenCalled();
+    });
+
+    it("releases a newly built resolver if its dock rejects the reveal", () => {
+      const main = lumine.packages.getActivePackage("keybinding-resolver").mainModule;
+      const create = spyOn(main, "createView").and.callThrough();
+      spyOn(lumine.workspace, "toggleDockItem").and.throwError("reveal failed");
+      expect(() => main.toggle()).toThrowError("reveal failed");
+      expect(create.calls.mostRecent().returnValue.isDestroyed()).toBeTrue();
+    });
+
+    it("keeps a view reclaimed by the next activation while its old close is awaiting listeners", async () => {
+      const workspace = lumine.workspace;
+      const main = lumine.packages.getActivePackage("keybinding-resolver").mainModule;
+      const item = main.toggle();
+      const gate = Promise.withResolvers();
+      const listener = workspace.onWillDestroyPaneItem((event) => {
+        if (event.item === item) return gate.promise;
+      });
+      const closing = main.deactivate();
+      try {
+        main.activate();
+        workspace.getBottomDock().hide();
+        expect(main.toggle()).toBe(item);
+      } finally {
+        gate.resolve();
+        listener.dispose();
+        await closing;
+      }
+      expect(item.isDestroyed()).toBeFalse();
+      expect(workspace.getPaneItemForURI(item.getURI())).toBe(item);
+    });
+
     it("opens immediately without moving focus out of the editor", async () => {
       const editor = await lumine.workspace.open();
       const focused = document.activeElement;
@@ -133,6 +179,24 @@ describe("KeyBindingResolverView", () => {
   });
 
   describe("capturing keybinding events", () => {
+    it("does not restart capture when a hidden dock changes its active tab", () => {
+      const main = lumine.packages.getActivePackage("keybinding-resolver").mainModule;
+      const item = main.toggle();
+      const dock = lumine.workspace.getBottomDock();
+      const pane = dock.getActivePane();
+      pane.activateItem({
+        element: document.createElement("div"),
+        getTitle: () => "Other panel",
+        getAllowedLocations: () => ["bottom"],
+      });
+      dock.hide();
+      pane.activateItem(item);
+      expect(dock.isContentVisible()).toBeFalse();
+      expect(item.keybindingDisposables).toBeNull();
+      dock.show();
+      expect(item.keybindingDisposables).not.toBeNull();
+    });
+
     it("captures events when the keybinding resolver is visible", async () => {
       await lumine.commands.dispatch(workspaceElement, "keybinding-resolver:toggle");
       const keybindingResolverView = lumine.workspace.getBottomDock().getActivePaneItem();
