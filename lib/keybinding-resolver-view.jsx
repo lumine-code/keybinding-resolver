@@ -142,7 +142,9 @@ module.exports = class KeyBindingResolverView {
       <div className="keybinding-resolver tab-content-separated">
         <div className="panel-heading">{this.renderKeystrokes()}</div>
         {this.hasKeyBindings() ? (
-          <div className="panel-body">{this.renderKeyBindings()}</div>
+          <div className="panel-body" attributes={{ "data-scroll-wheel": "" }}>
+            {this.renderKeyBindings()}
+          </div>
         ) : (
           <div className="panel-empty-state">
             <background-tips>
