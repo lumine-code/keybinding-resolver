@@ -68,6 +68,18 @@ describe("Bundled keymap source extraction", () => {
     });
   }
 
+  it("extracts a bundled package keymap into its own temporary directory", (t) => {
+    const source = path.join("node_modules", "example", "keymaps", "main.json");
+    t.mock.getter(lumine.packages, "packagesCache", () => ({
+      example: { keymaps: { [source]: keymap } },
+    }));
+    view.openKeybindingFile("core:" + source);
+    const [extracted] = lumine.workspace.open.mock.calls.at(-1).arguments;
+    assert.equal(path.dirname(path.dirname(extracted)), directory);
+    assert.equal(path.basename(extracted), "main.json");
+    assert.deepEqual(JSON.parse(fs.readFileSync(extracted, "utf8")), keymap);
+  });
+
   it("extracts an empty keymap for a name absent from the baked metadata", () => {
     const extractedPath = view.extractBundledKeymap("missing.json");
     assert.deepEqual(JSON.parse(fs.readFileSync(extractedPath, "utf8")), {});

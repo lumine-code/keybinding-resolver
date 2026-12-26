@@ -1,5 +1,5 @@
 /** @jsx etch.dom */
-const fs = require("@lumine-code/fs-plus");
+const fs = require("node:fs");
 const etch = require("@lumine-code/etch");
 const { CompositeDisposable } = require("lumine");
 const path = require("path");
