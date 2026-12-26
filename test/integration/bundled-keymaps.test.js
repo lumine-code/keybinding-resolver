@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -7,10 +9,10 @@ describe("Bundled keymap source extraction", () => {
   let directory, resourcePath, metadataPath, view;
   const keymap = { "lumine-workspace": { "ctrl-alt-f9": "core:save" } };
 
-  beforeEach(async () => {
+  beforeEach(async (t) => {
     await lumine.packages.activatePackage("keybinding-resolver");
     // Resolve the constructor from the currently active package generation.
-    const View = require("../lib/keybinding-resolver-view");
+    const View = require("../../lib/keybinding-resolver-view");
     view = new View();
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-resolver-keymaps-"));
     resourcePath = path.join(directory, "app.asar");
@@ -30,9 +32,9 @@ describe("Bundled keymap source extraction", () => {
         },
       }),
     );
-    spyOn(lumine.application, "getResourcePath").and.returnValue(resourcePath);
-    spyOn(temp, "mkdirSync").and.callFake((prefix) => fs.mkdtempSync(path.join(directory, prefix)));
-    spyOn(lumine.workspace, "open").and.resolveTo(null);
+    t.mock.method(lumine.application, "getResourcePath", () => resourcePath);
+    t.mock.method(temp, "mkdirSync", (prefix) => fs.mkdtempSync(path.join(directory, prefix)));
+    t.mock.method(lumine.workspace, "open", async () => null);
   });
 
   afterEach(async () => {
@@ -47,14 +49,14 @@ describe("Bundled keymap source extraction", () => {
         sourceKind === "ASAR"
           ? path.join(resourcePath, "keymaps", "base.json")
           : `core:${path.join("keymaps", "base.json")}`;
-      expect(view.isInAsarArchive(path.join(resourcePath, "keymaps", "base.json"))).toBe(true);
+      assert.equal(view.isInAsarArchive(path.join(resourcePath, "keymaps", "base.json")), true);
       view.openKeybindingFile(source);
 
-      expect(lumine.workspace.open.calls.count()).toBe(1);
-      const extractedPath = lumine.workspace.open.calls.mostRecent().args[0];
-      expect(path.dirname(extractedPath).startsWith(directory + path.sep)).toBe(true);
-      expect(path.basename(extractedPath)).toBe("base.json");
-      expect(JSON.parse(fs.readFileSync(extractedPath, "utf8"))).toEqual(keymap);
+      assert.equal(lumine.workspace.open.mock.callCount(), 1);
+      const extractedPath = lumine.workspace.open.mock.calls.at(-1).arguments[0];
+      assert.equal(path.dirname(extractedPath).startsWith(directory + path.sep), true);
+      assert.equal(path.basename(extractedPath), "base.json");
+      assert.deepEqual(JSON.parse(fs.readFileSync(extractedPath, "utf8")), keymap);
     });
   }
 
@@ -62,12 +64,12 @@ describe("Bundled keymap source extraction", () => {
     it(`extracts an empty keymap when ${metadata.name ? "the metadata namespace" : "keymaps"} is absent`, () => {
       fs.writeFileSync(metadataPath, JSON.stringify(metadata));
       const extractedPath = view.extractBundledKeymap("base.json");
-      expect(JSON.parse(fs.readFileSync(extractedPath, "utf8"))).toEqual({});
+      assert.deepEqual(JSON.parse(fs.readFileSync(extractedPath, "utf8")), {});
     });
   }
 
   it("extracts an empty keymap for a name absent from the baked metadata", () => {
     const extractedPath = view.extractBundledKeymap("missing.json");
-    expect(JSON.parse(fs.readFileSync(extractedPath, "utf8"))).toEqual({});
+    assert.deepEqual(JSON.parse(fs.readFileSync(extractedPath, "utf8")), {});
   });
 });
