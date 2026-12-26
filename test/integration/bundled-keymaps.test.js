@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp");
 
 describe("Bundled keymap source extraction", () => {
   let directory, resourcePath, metadataPath, view;
@@ -33,7 +32,7 @@ describe("Bundled keymap source extraction", () => {
       }),
     );
     t.mock.method(lumine.application, "getResourcePath", () => resourcePath);
-    t.mock.method(temp, "mkdirSync", (prefix) => fs.mkdtempSync(path.join(directory, prefix)));
+    t.mock.method(os, "tmpdir", () => directory);
     t.mock.method(lumine.workspace, "open", async () => null);
   });
 

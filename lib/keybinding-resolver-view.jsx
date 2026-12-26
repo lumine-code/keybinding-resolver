@@ -4,6 +4,15 @@ const etch = require("@lumine-code/etch");
 const { CompositeDisposable } = require("lumine");
 const path = require("path");
 
+function writeKeymap(name, bindings) {
+  const directory = fs.mkdtempSync(
+    path.join(require("node:os").tmpdir(), "lumine-bundled-keymap-"),
+  );
+  const file = path.join(directory, name);
+  fs.writeFileSync(file, JSON.stringify(bindings || {}, null, 2));
+  return file;
+}
+
 module.exports = class KeyBindingResolverView {
   constructor() {
     this.keystrokes = null;
@@ -270,15 +279,7 @@ module.exports = class KeyBindingResolverView {
     const metadata = require(path.join(lumine.application.getResourcePath(), "package.json"));
     const bundledKeymaps = metadata?.lumineMetadata?.keymaps || {};
     const keymapName = path.basename(bundledKeymapPath);
-    const extractedKeymapPath = path.join(
-      require("@lumine-code/fs-temp").mkdirSync("lumine-bundled-keymap-"),
-      keymapName,
-    );
-    fs.writeFileSync(
-      extractedKeymapPath,
-      JSON.stringify(bundledKeymaps[keymapName] || {}, null, 2),
-    );
-    return extractedKeymapPath;
+    return writeKeymap(keymapName, bundledKeymaps[keymapName]);
   }
 
   extractBundledPackageKeymap(keymapRelativePath) {
@@ -286,15 +287,7 @@ module.exports = class KeyBindingResolverView {
     const keymapName = path.basename(keymapRelativePath);
     const metadata = lumine.packages.packagesCache[packageName] || {};
     const keymaps = metadata.keymaps || {};
-    const extractedKeymapPath = path.join(
-      require("@lumine-code/fs-temp").mkdirSync("lumine-bundled-keymap-"),
-      keymapName,
-    );
-    fs.writeFileSync(
-      extractedKeymapPath,
-      JSON.stringify(keymaps[keymapRelativePath] || {}, null, 2),
-    );
-    return extractedKeymapPath;
+    return writeKeymap(keymapName, keymaps[keymapRelativePath]);
   }
 
   openKeybindingFile(keymapPath) {
