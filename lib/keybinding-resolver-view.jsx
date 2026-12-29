@@ -4,6 +4,10 @@ const etch = require("@lumine-code/etch");
 const { CompositeDisposable } = require("lumine");
 const path = require("path");
 
+function sameBindings(previous, next) {
+  return previous.length === next.length && previous.every((item, index) => item === next[index]);
+}
+
 function writeKeymap(name, bindings) {
   const directory = fs.mkdtempSync(
     path.join(require("node:os").tmpdir(), "lumine-bundled-keymap-"),
@@ -23,14 +27,11 @@ module.exports = class KeyBindingResolverView {
     this.disposables = new CompositeDisposable();
     this.keybindingDisposables = null;
 
-    const dock = lumine.workspace.getBottomDock();
-    const updateCapture = () => {
-      if (dock.isContentVisible() && dock.getActivePaneItem() === this) this.attach();
-      else this.detach();
-    };
     this.disposables.add(
-      dock.observeActivePaneItem(updateCapture),
-      dock.onDidChangeContentVisibility(updateCapture),
+      lumine.workspace.observeDockItemVisibility(this, (visible) => {
+        if (visible) this.attach();
+        else this.detach();
+      }),
     );
 
     etch.initialize(this);
@@ -81,53 +82,28 @@ module.exports = class KeyBindingResolverView {
   attach() {
     if (this.keybindingDisposables || this.isDestroyed()) return;
 
-    this.keybindingDisposables = new CompositeDisposable();
-    this.keybindingDisposables.add(
-      lumine.keymaps.onDidMatchBinding(
-        ({ keystrokes, binding, keyboardEventTarget, eventType }) => {
-          if (eventType === "keyup" && binding == null) {
-            return;
-          }
-
-          const unusedKeyBindings = lumine.keymaps
-            .findKeyBindings({ keystrokes, target: keyboardEventTarget })
-            .filter((b) => b !== binding);
-
-          const unmatchedKeyBindings = lumine.keymaps
-            .findKeyBindings({ keystrokes })
-            .filter((b) => b !== binding && !unusedKeyBindings.includes(b));
-
-          this.update({
-            usedKeyBinding: binding,
-            unusedKeyBindings,
-            unmatchedKeyBindings,
-            keystrokes,
-          });
-        },
-      ),
-    );
-
-    this.keybindingDisposables.add(
+    const owner = (this.keybindingDisposables = new CompositeDisposable());
+    const capture = ({ keystrokes, binding, keyboardEventTarget, eventType }) => {
+      if (owner.disposed || (eventType === "keyup" && binding == null)) return;
+      const all = lumine.keymaps.findKeyBindings({ keystrokes });
+      // Most typed characters have no binding in any scope. Skip a second
+      // registry scan and the walk up the target's ancestors in that case.
+      if (!all.length) return this.update({ keystrokes, usedKeyBinding: binding });
+      const matching = lumine.keymaps.findKeyBindings({ keystrokes, target: keyboardEventTarget });
+      const matched = new Set(matching);
+      if (binding) matched.add(binding);
+      this.update({
+        keystrokes,
+        usedKeyBinding: binding,
+        unusedKeyBindings: matching.filter((candidate) => candidate !== binding),
+        unmatchedKeyBindings: all.filter((candidate) => !matched.has(candidate)),
+      });
+    };
+    owner.add(
+      lumine.keymaps.onDidMatchBinding(capture),
+      lumine.keymaps.onDidFailToMatchBinding(capture),
       lumine.keymaps.onDidPartiallyMatchBindings(({ keystrokes, partiallyMatchedBindings }) => {
-        this.update({ keystrokes, partiallyMatchedBindings });
-      }),
-    );
-
-    this.keybindingDisposables.add(
-      lumine.keymaps.onDidFailToMatchBinding(({ keystrokes, keyboardEventTarget, eventType }) => {
-        if (eventType === "keyup") {
-          return;
-        }
-
-        const unusedKeyBindings = lumine.keymaps.findKeyBindings({
-          keystrokes,
-          target: keyboardEventTarget,
-        });
-        const unmatchedKeyBindings = lumine.keymaps
-          .findKeyBindings({ keystrokes })
-          .filter((b) => !unusedKeyBindings.includes(b));
-
-        this.update({ unusedKeyBindings, unmatchedKeyBindings, keystrokes });
+        if (!owner.disposed) this.update({ keystrokes, partiallyMatchedBindings });
       }),
     );
   }
@@ -138,12 +114,34 @@ module.exports = class KeyBindingResolverView {
   }
 
   update(props) {
-    this.keystrokes = props.keystrokes;
-    this.usedKeyBinding = props.usedKeyBinding;
-    this.unusedKeyBindings = props.unusedKeyBindings || [];
-    this.unmatchedKeyBindings = props.unmatchedKeyBindings || [];
-    this.partiallyMatchedBindings = props.partiallyMatchedBindings || [];
-    return etch.update(this);
+    const { keystrokes, usedKeyBinding } = props;
+    const unusedKeyBindings = props.unusedKeyBindings || [];
+    const unmatchedKeyBindings = props.unmatchedKeyBindings || [];
+    const partiallyMatchedBindings = props.partiallyMatchedBindings || [];
+    if (
+      this.keystrokes === keystrokes &&
+      this.usedKeyBinding === usedKeyBinding &&
+      sameBindings(this.unusedKeyBindings, unusedKeyBindings) &&
+      sameBindings(this.unmatchedKeyBindings, unmatchedKeyBindings) &&
+      sameBindings(this.partiallyMatchedBindings, partiallyMatchedBindings)
+    )
+      return this.pendingUpdate ?? Promise.resolve();
+    this.revealWinner ||= this.hasKeyBindings();
+    this.keystrokes = keystrokes;
+    this.usedKeyBinding = usedKeyBinding;
+    this.unusedKeyBindings = unusedKeyBindings;
+    this.unmatchedKeyBindings = unmatchedKeyBindings;
+    this.partiallyMatchedBindings = partiallyMatchedBindings;
+    return (this.pendingUpdate = etch.update(this));
+  }
+
+  readAfterUpdate() {
+    if (!this.revealWinner || this.isDestroyed()) return;
+    this.revealWinner = false;
+    const body = this.element.querySelector(".panel-body");
+    if (!body) return;
+    lumine.scrollbars.interrupt(body);
+    body.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }
 
   render() {
@@ -208,18 +206,16 @@ module.exports = class KeyBindingResolverView {
         </table>
       );
     } else {
+      const binding = this.usedKeyBinding;
       let usedKeyBinding = "";
-      if (this.usedKeyBinding) {
+      if (binding) {
         usedKeyBinding = (
           <tr className="used">
-            {this.renderCopyButton(this.usedKeyBinding)}
-            <td className="command">{this.usedKeyBinding.command}</td>
-            <td className="selector">{this.usedKeyBinding.selector}</td>
-            <td
-              className="source"
-              onclick={() => this.openKeybindingFile(this.usedKeyBinding.source)}
-            >
-              {this.usedKeyBinding.source}
+            {this.renderCopyButton(binding)}
+            <td className="command">{binding.command}</td>
+            <td className="selector">{binding.selector}</td>
+            <td className="source" onclick={() => this.openKeybindingFile(binding.source)}>
+              {binding.source}
             </td>
           </tr>
         );

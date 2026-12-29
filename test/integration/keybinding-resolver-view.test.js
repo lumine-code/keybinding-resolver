@@ -222,23 +222,42 @@ describe("KeyBindingResolverView", () => {
       );
     });
 
-    it("does not capture events when the keybinding resolver is not the active pane item", async () => {
+    it("captures while visible beside an active split, but stops behind a different tab", async () => {
       await lumine.commands.dispatch(workspaceElement, "keybinding-resolver:toggle");
-      const keybindingResolverView = lumine.workspace.getBottomDock().getActivePaneItem();
-      assert.notEqual(keybindingResolverView.keybindingDisposables, null);
-
-      lumine.workspace.getBottomDock().getActivePane().splitRight();
-      assert.equal(keybindingResolverView.keybindingDisposables, null);
-
-      lumine.workspace.getBottomDock().getActivePane().destroy();
-      document.dispatchEvent(
-        lumine.keymaps.constructor.buildKeydownEvent("x", { target: bottomDockElement }),
-      );
-      await etch.getScheduler().getNextUpdatePromise();
-      assert.equal(
-        bottomDockElement.querySelector(".keybinding-resolver .keystroke").textContent,
-        "x",
-      );
+      const dock = lumine.workspace.getBottomDock();
+      const view = dock.getActivePaneItem();
+      const pane = lumine.workspace.paneForItem(view);
+      const other = (title) => ({
+        element: document.createElement("div"),
+        getTitle: () => title,
+        getAllowedLocations: () => ["bottom"],
+        canCopy: () => false,
+      });
+      const active = other("Active");
+      const split = pane.splitRight({ items: [active] });
+      const press = async (key) => {
+        document.dispatchEvent(
+          lumine.keymaps.constructor.buildKeydownEvent(key, { target: bottomDockElement }),
+        );
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      };
+      try {
+        split.activate();
+        assert.equal(dock.getActivePaneItem(), active);
+        assert.equal(pane.getActiveItem(), view);
+        await press("x");
+        assert.equal(view.element.querySelector(".keystroke")?.textContent, "x");
+        pane.activateItem(other("Cover"));
+        assert.equal(view.keybindingDisposables, null);
+        await press("q");
+        assert.equal(view.keystrokes, "x");
+        pane.activateItem(view);
+        await press("v");
+        assert.equal(view.keystrokes, "v");
+      } finally {
+        split.destroy();
+      }
     });
 
     it("does not capture events when the dock the keybinding resolver is in is not visible", async () => {
@@ -262,6 +281,77 @@ describe("KeyBindingResolverView", () => {
   });
 
   describe("when a keydown event occurs", () => {
+    it("does one lookup for an unbound character and responds to a later registration", async (t) => {
+      const view = lumine.packages.getActivePackage("keybinding-resolver").mainModule.toggle();
+      const lookup = t.mock.method(lumine.keymaps, "findKeyBindings");
+      const press = async () => {
+        document.dispatchEvent(
+          lumine.keymaps.constructor.buildKeydownEvent("z", { target: bottomDockElement }),
+        );
+        await etch.getScheduler().getNextUpdatePromise();
+      };
+      await press();
+      assert.equal(view.keystrokes, "z");
+      assert.equal(view.hasKeyBindings(), false);
+      const calls = globalThis.callArgs(lookup).filter(([query]) => query?.keystrokes === "z");
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0][0].target, undefined);
+      const keymap = lumine.keymaps.add("later.json", { ".workspace": { z: "example:later" } });
+      try {
+        await press();
+        assert.ok(view.element.textContent.includes("example:later"));
+      } finally {
+        keymap.dispose();
+      }
+    });
+
+    it("keeps a repeated result stable and brings a different shortcut back to the winner", async (t) => {
+      const view = lumine.packages.getActivePackage("keybinding-resolver").mainModule.toggle();
+      const bindings = Array.from({ length: 60 }, (_, i) => ({
+        command: `test:action-${i}`,
+        selector: ".workspace",
+        source: `keymap-${i}.json`,
+        keystrokes: "ctrl-k",
+      }));
+      const result = () => ({
+        keystrokes: "ctrl-k",
+        usedKeyBinding: bindings[0],
+        unusedKeyBindings: bindings.slice(1),
+      });
+      await view.update(result());
+      const body = view.element.querySelector(".panel-body");
+      body.style.cssText = "height:90px;flex:none;overflow:auto";
+      body.scrollTop = 300;
+      const previous = body.scrollTop;
+      assert.ok(previous > 0);
+      const render = t.mock.method(view, "render");
+      await view.update(result());
+      assert.equal(body.scrollTop, previous);
+      const repeatedRenders = render.mock.callCount();
+      const firstSource = body.querySelector(".used .source");
+      const open = t.mock.method(view, "openKeybindingFile", () => {});
+      const next = {
+        ...bindings[0],
+        keystrokes: "ctrl-u",
+        command: "test:fresh",
+        source: "next.json",
+      };
+      const changed = view.update({
+        keystrokes: next.keystrokes,
+        usedKeyBinding: next,
+        unusedKeyBindings: bindings
+          .slice(1)
+          .map((binding) => ({ ...binding, keystrokes: next.keystrokes })),
+      });
+      firstSource.click();
+      await changed;
+      assert.deepEqual(
+        { repeatedRenders, opened: globalThis.callArgs(open), top: body.scrollTop },
+        { repeatedRenders: 0, opened: [[bindings[0].source]], top: 0 },
+      );
+      assert.equal(body.querySelector(".used .command").textContent, next.command);
+      assert.equal(render.mock.callCount(), 1);
+    });
     it("displays all commands for the keydown event but does not clear for the keyup when there is no keyup binding", async (t) => {
       lumine.keymaps.add("name", {
         ".workspace": {
