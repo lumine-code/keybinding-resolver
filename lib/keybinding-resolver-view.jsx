@@ -76,6 +76,8 @@ module.exports = class KeyBindingResolverView {
     if (this.isDestroyed()) return;
     this.disposables.dispose();
     this.detach();
+    this.scroller?.dispose();
+    this.scroller = this.scrollport = null;
     return etch.destroy(this);
   }
 
@@ -136,11 +138,19 @@ module.exports = class KeyBindingResolverView {
   }
 
   readAfterUpdate() {
-    if (!this.revealWinner || this.isDestroyed()) return;
-    this.revealWinner = false;
+    if (this.isDestroyed()) return;
     const body = this.element.querySelector(".panel-body");
+    // The result table is replaced by the empty state. Own the wheel
+    // controller only while the table exists and stop it before a reveal.
+    if (body !== this.scrollport) {
+      this.scroller?.dispose();
+      this.scrollport = body;
+      this.scroller = body ? lumine.scrollbars.createPageScroller(body, { wheel: true }) : null;
+    }
+    if (!this.revealWinner) return;
+    this.revealWinner = false;
     if (!body) return;
-    lumine.scrollbars.interrupt(body);
+    this.scroller.interrupt();
     body.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }
 
@@ -149,9 +159,7 @@ module.exports = class KeyBindingResolverView {
       <div className="keybinding-resolver tab-content-separated">
         <div className="panel-heading">{this.renderKeystrokes()}</div>
         {this.hasKeyBindings() ? (
-          <div className="panel-body" attributes={{ "data-scroll-wheel": "" }}>
-            {this.renderKeyBindings()}
-          </div>
+          <div className="panel-body">{this.renderKeyBindings()}</div>
         ) : (
           <div className="panel-empty-state">
             <background-tips>

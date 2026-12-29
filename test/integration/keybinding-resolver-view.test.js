@@ -320,6 +320,10 @@ describe("KeyBindingResolverView", () => {
       });
       await view.update(result());
       const body = view.element.querySelector(".panel-body");
+      const scroller = view.scroller;
+      assert.ok(scroller && view.scrollport === body);
+      const interrupt = t.mock.method(scroller, "interrupt");
+      const dispose = t.mock.method(scroller, "dispose");
       body.style.cssText = "height:90px;flex:none;overflow:auto";
       body.scrollTop = 300;
       const previous = body.scrollTop;
@@ -327,6 +331,7 @@ describe("KeyBindingResolverView", () => {
       const render = t.mock.method(view, "render");
       await view.update(result());
       assert.equal(body.scrollTop, previous);
+      assert.equal(interrupt.mock.callCount(), 0);
       const repeatedRenders = render.mock.callCount();
       const firstSource = body.querySelector(".used .source");
       const open = t.mock.method(view, "openKeybindingFile", () => {});
@@ -351,6 +356,12 @@ describe("KeyBindingResolverView", () => {
       );
       assert.equal(body.querySelector(".used .command").textContent, next.command);
       assert.equal(render.mock.callCount(), 1);
+      assert.ok(interrupt.mock.callCount() > 0);
+      await view.update({ keystrokes: "x" });
+      assert.equal(dispose.mock.callCount(), 1);
+      assert.equal(view.scroller, null);
+      await view.update(result());
+      assert.ok(view.scroller && view.scroller !== scroller);
     });
     it("displays all commands for the keydown event but does not clear for the keyup when there is no keyup binding", async (t) => {
       lumine.keymaps.add("name", {
